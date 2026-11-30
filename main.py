@@ -19,29 +19,16 @@ app = FastAPI(
 )
 
 
-def cors_origins() -> list[str]:
-    configured = getenv("CORS_ORIGINS")
-    if configured is None:
-        return [
-            "http://localhost:5173",
-            "https://xpense-manager-one.vercel.app/",
-            "http://127.0.0.1:5173",
-        ]
-
-    origins = [
-        origin.strip().rstrip("/") for origin in configured.split(",") if origin.strip()
-    ]
-    if not origins:
-        raise RuntimeError("CORS_ORIGINS must contain at least one frontend origin.")
-    return origins
-
-
 app.add_middleware(
     CORSMiddleware,
-    allow_origins=cors_origins(),
+    allow_headers=["*"],
+    allow_methods=["*"],
+    allow_origins=[
+        "http://localhost:5173",
+        "https://xpense-manager-one.vercel.app/",
+        "http://127.0.0.1:5173",
+    ],
     allow_credentials=False,
-    allow_methods=["GET", "POST", "PUT", "PATCH", "DELETE", "OPTIONS"],
-    allow_headers=["Accept", "Authorization", "Content-Type"],
 )
 
 main_router = APIRouter(prefix="/api/v1")
