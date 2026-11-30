@@ -5,9 +5,8 @@ import uuid
 
 class CategoriesModel(BaseModel):
     id: int | None
-    user_id: uuid.UUID
+    user_id: str | None
     category_name: str
-    category_type: str
     category_color: str = ""
     category_icon: str = ""
     created_at: datetime = datetime.now(timezone.utc)

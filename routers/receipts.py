@@ -12,11 +12,9 @@ def health_check():
 
 # get signed url to upload receipt image
 @receipts_router.post("/upload")
-async def get_signed_url(v: verified, db: db, transaction_id: int, image: UploadFile):
+def get_signed_url(v: verified, db: db, transaction_id: int, image: UploadFile):
     try:
-        response = await db.uploadReceipt(
-            img=image, t_id=transaction_id, user_id=v.user_id
-        )
+        response = db.uploadReceipt(img=image, t_id=transaction_id, user_id=v.user_id)
         return response
     except Exception as e:
         err = get_error_type(e=e)
@@ -27,7 +25,8 @@ async def get_signed_url(v: verified, db: db, transaction_id: int, image: Upload
 @receipts_router.get("/view/{transaction_id}")
 def get_temporary_url(v: verified, db: db, transaction_id: int):
     try:
-        return db.getReceiptUrl(t_id=transaction_id, user_id=v.user_id)
+        res = db.getReceiptUrl(t_id=transaction_id, user_id=v.user_id)
+        return res
     except Exception as e:
         err = get_error_type(e=e)
         raise HTTPException(detail=err["message"], status_code=int(err["status"]))

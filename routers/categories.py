@@ -19,9 +19,11 @@ def get_all_categories(
     db: db,
 ):
     try:
-        return db.getAllCategories(
+        res = db.getAllCategories(
             user_id=v.user_id,
         )
+        print(res)
+        return res
     except Exception as e:
         err = get_error_type(e=e)
         raise HTTPException(detail=err["message"], status_code=int(err["status"]))

@@ -1,7 +1,7 @@
 from fastapi import APIRouter, HTTPException
 from exceptions.handler import get_error_type
 
-from models.profiles import ProfilesModel
+from models.logins import SignInCredentials, SignUpCredentials
 from dependency.all_dependencies import db, verified
 
 me_router = APIRouter(prefix="/me")
@@ -9,9 +9,10 @@ me_router = APIRouter(prefix="/me")
 
 # login
 @me_router.post("/login")
-def sign_in(email: str, paswd: str, db: db):
+def sign_in(credentials: SignInCredentials, db: db):
     try:
-        return db.loginUser(email=email, passwd=paswd)
+        res = db.loginUser(email=credentials.email, passwd=credentials.password)
+        return res
     except Exception as e:
         err = get_error_type(e=e)
         raise HTTPException(detail=err["message"], status_code=int(err["status"]))
@@ -19,13 +20,16 @@ def sign_in(email: str, paswd: str, db: db):
 
 # sign up
 @me_router.post("/signUp")
-def create_user(details: ProfilesModel, pswd: str, db: db):
+def create_user(details: SignUpCredentials, db: db):
     try:
-        res = db.signUpUSer(email=details.email, passwd=pswd, name=details.name)
-        if res == True:
-            return {
-                "message": "Account created",
-            }
+        res = db.signUpUSer(
+            email=details.profile.email,
+            name=details.profile.name,
+            timezone=details.profile.timezone,
+            currency=details.profile.currency,
+            passwd=details.password,
+        )
+        return res
 
     except Exception as e:
         err = get_error_type(e=e)

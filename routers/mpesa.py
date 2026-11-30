@@ -18,20 +18,23 @@ def health_check():
 def submit_draft(v: verified, db: db, draft: MpesaDraftModel):
     try:
         draft.user_id = v.user_id
-        return db.createDraft(d=draft)
+        res = db.createDraft(d=draft)
+        return res
     except Exception as e:
         err = get_error_type(e=e)
         raise HTTPException(detail=err["message"], status_code=int(err["status"]))
 
 
-# retrieve  drafts awaiting confirmation
+# retrieve  drafts ing confirmation
 @mpesa_router.get("/all")
 def fetch_all_drafts(
     v: verified,
     db: db,
 ):
     try:
-        return db.getAllDrafts(user_id=v.user_id)
+
+        res = db.getAllDrafts(user_id=v.user_id)
+        return res
     except Exception as e:
         err = get_error_type(e=e)
         raise HTTPException(detail=err["message"], status_code=int(err["status"]))
@@ -41,7 +44,8 @@ def fetch_all_drafts(
 @mpesa_router.post("/confirm/{id}")
 def confirm_draft(v: verified, db: db, id: int, category_id: int, note: str | None):
     try:
-        return db.confirmPendingDraft(d_id=id, user_id=v.user_id)
+        res = db.confirmPendingDraft(d_id=id, user_id=v.user_id)
+        return res
     except Exception as e:
         err = get_error_type(e=e)
         raise HTTPException(detail=err["message"], status_code=int(err["status"]))
@@ -51,7 +55,9 @@ def confirm_draft(v: verified, db: db, id: int, category_id: int, note: str | No
 @mpesa_router.delete("/delete/{id}")
 def delete_draft(v: verified, db: db, id: int):
     try:
-        return db.deleteDraft(d_id=id, user_id=v.user_id)
+
+        res = db.deleteDraft(d_id=id, user_id=v.user_id)
+        return res
     except Exception as e:
         err = get_error_type(e=e)
         raise HTTPException(detail=err["message"], status_code=int(err["status"]))

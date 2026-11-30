@@ -5,7 +5,7 @@ from datetime import timezone as tz
 
 
 class ProfilesModel(BaseModel):
-    user_id: uuid.UUID  # supabase will generate one when creating a user
+    user_id: str | None  # supabase will generate one when creating a user
     name: str
     currency: str = "KES"
     timezone: str = "Africa/Nairobi"

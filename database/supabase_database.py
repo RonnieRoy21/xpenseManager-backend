@@ -1,12 +1,11 @@
 from datetime import date
 import uuid
 
-from postgrest import APIResponse
 from pydantic import ValidationError
 
 from config.supabase_config import createDatabaseClient
 from supabase import SupabaseException
-from supabase_auth import AuthResponse, UserResponse
+from supabase_auth import AuthResponse, Session, UserResponse
 from fastapi import UploadFile
 
 
@@ -34,7 +33,7 @@ class SupabaseDatabase:
         name: str | None,
         currency: str = "KES",
         timezone: str = "Africa/Nairobi",
-    ):
+    ) -> ProfilesModel | None:
         try:
             res: AuthResponse = self.client.auth.sign_up(
                 {
@@ -43,17 +42,23 @@ class SupabaseDatabase:
                 }
             )
             if res.user:
-                user = res.user
-                self.client.from_("profiles").insert(
-                    {
-                        "user_id": user.id,
-                        "name": name,
-                        "currency": currency,
-                        "timezone": timezone,
-                        "email": user.email,
-                    }
-                ).execute()
-                return True
+                usr = res.user
+                prof = (
+                    self.client.from_("profiles")
+                    .insert(
+                        {
+                            "user_id": usr.id,
+                            "name": name,
+                            "currency": currency,
+                            "timezone": timezone,
+                            "email": usr.email,
+                        }
+                    )
+                    .select("*")
+                    .single()
+                    .execute()
+                )
+                return ProfilesModel.model_validate(prof.data)
             raise Exception("Sign up failed")
         except (
             SupabaseException,
@@ -62,7 +67,6 @@ class SupabaseDatabase:
             ValueError,
             Exception,
         ) as e:
-            print(e.args)
             raise
 
     def loginUser(self, email: str, passwd: str):
@@ -70,16 +74,17 @@ class SupabaseDatabase:
             res: AuthResponse = self.client.auth.sign_in_with_password(
                 {"email": email, "password": passwd}
             )
-            return res.session
+            profile = self.getUser(res.session.access_token)
+            return {"token": res.session.access_token, "user": profile}
         except (SupabaseException, ValidationError, TypeError, ValueError, Exception):
             raise
 
     # retrieve user
-    def getUser(self, access_token: str):
+    def getUser(self, access_token: str) -> ProfilesModel | None:
         try:
             res: UserResponse | None = self.client.auth.get_user(access_token)
             if not res:
-                raise Exception("User not found")
+                raise None
             user_profile = (
                 self.client.from_("profiles")
                 .select("*")
@@ -123,7 +128,7 @@ class SupabaseDatabase:
             raise
 
     # get all transactions
-    def getAllTransactions(self, user_id: uuid.UUID):
+    def getAllTransactions(self, user_id: uuid.UUID) -> list[TransactionModel] | None:
         try:
             res: list = (
                 self.client.from_("transactions")
@@ -143,18 +148,20 @@ class SupabaseDatabase:
             raise
 
     # fetch one transaction
-    def getsingleTransaction(self, t_id: int, user_id: uuid.UUID):
+    def getsingleTransaction(
+        self, t_id: int, user_id: uuid.UUID
+    ) -> TransactionModel | None:
         try:
             res = (
                 self.client.from_("transactions")
                 .select("*")
                 .eq("user_id", user_id)
                 .eq("id", t_id)
-                .maybe_single()
+                .single()
                 .execute()
             )
             if not res:
-                return "Transaction not found."
+                return None
 
             return TransactionModel.model_validate(res.data)
         except SupabaseException:
@@ -176,7 +183,7 @@ class SupabaseDatabase:
         date: date | None,
         note: str | None,
         t_type: str | None,
-    ):
+    ) -> TransactionModel | None:
         try:
             payload = {}
             if amt and date and note and t_type and c_id:
@@ -214,18 +221,20 @@ class SupabaseDatabase:
                     "category_id": c_id,
                 }
 
-            res: APIResponse = (
+            res = (
                 self.client.from_("transactions")
                 .update(payload)
                 .eq("id", t_id)
                 .eq("user_id", user_id)
+                .select("*")
+                .single()
                 .execute()
             )
 
             if not res.count:
-                return "Transaction NOT updated"
+                return None
 
-            return "Transaction updated"
+            return TransactionModel.model_validate(res.data)
         except SupabaseException:
             raise
         except ValidationError:
@@ -236,7 +245,7 @@ class SupabaseDatabase:
             raise
 
     # delete a transaction
-    def deleteTransaction(self, t_id: int, user_id: uuid.UUID):
+    def deleteTransaction(self, t_id: int, user_id: uuid.UUID) -> str:
         try:
             (
                 self.client.from_("transactions")
@@ -262,44 +271,40 @@ class SupabaseDatabase:
     def getAllCategories(
         self,
         user_id: uuid.UUID,
-    ):
+    ) -> list[CategoriesModel] | None:
         try:
-            res = (
-                self.client.from_("categories")
-                .select("*")
-                .eq("user_id", user_id)
-                .execute()
-                .data
-            )
+            res = self.client.from_("categories").select("*").execute().data
             if not res:
-                return "No categories found"
+                return None
             return [CategoriesModel.model_validate(c) for c in res]
-        except SupabaseException as se:
+        except SupabaseException:
             raise
-        except ValidationError as se:
+        except ValidationError:
             raise
-        except ValueError as se:
+        except ValueError:
             raise
-        except TypeError as se:
+        except TypeError:
             raise
 
     # create custom categories
     def createCustomCategory(
         self,
         c: CategoriesModel,
-    ):
+    ) -> CategoriesModel | None:
         try:
 
-            (
+            res = (
                 self.client.from_("categories")
                 .insert(
                     json=CategoriesModel.model_dump(
                         c, exclude_none=True, exclude={"id", "deleted_at"}
                     )
                 )
+                .select("*")
+                .single()
                 .execute()
             )
-            return "Category created"
+            return res.data
         except SupabaseException:
             raise
         except ValidationError:
@@ -316,27 +321,26 @@ class SupabaseDatabase:
         colour: str | None,
         icon: str | None,
         name: str | None,
-        type: str | None,
         user_id: uuid.UUID,
-    ):
+    ) -> CategoriesModel | None:
         try:
 
-            (
+            res = (
                 self.client.from_("categories")
                 .update(
                     {
                         "category_name": name,
-                        "category_type": type,
                         "category_icon": icon,
                         "category_color": colour,
                     }
                 )
                 .eq("user_id", user_id)
                 .eq("id", c_id)
+                .select("*")
                 .execute()
             )
 
-            return "Category updated"
+            return res.data
         except SupabaseException:
             raise
         except ValidationError:
@@ -347,7 +351,7 @@ class SupabaseDatabase:
             raise
 
     # delete custom category
-    def deleteCategory(self, c_id: int, user_id: uuid.UUID):
+    def deleteCategory(self, c_id: int, user_id: uuid.UUID) -> str:
         try:
             self.client.from_("categories").delete().eq("id", c_id).eq(
                 "user_id", user_id
@@ -359,7 +363,7 @@ class SupabaseDatabase:
     # __________________________________________________________BUDGETS____________________________________________________________________
 
     # get all budgets
-    def getAllBudgets(self, user_id: uuid.UUID):
+    def getAllBudgets(self, user_id: uuid.UUID) -> list[BudgetsModel] | None:
         try:
             response = (
                 self.client.from_("budgets")
@@ -368,7 +372,7 @@ class SupabaseDatabase:
                 .execute()
             )
             if not response.data:
-                return "No budgets recorded."
+                return None
 
             return [BudgetsModel.model_validate(b) for b in response.data]
         except SupabaseException:
@@ -381,15 +385,17 @@ class SupabaseDatabase:
             raise
 
     # create new budget
-    def createBudget(self, b: BudgetsModel):
+    def createBudget(self, b: BudgetsModel) -> BudgetsModel | None:
         try:
             res = (
                 self.client.from_("budgets")
                 .insert(BudgetsModel.model_dump(b, exclude_none=True, exclude={"id"}))
+                .select("*")
+                .single()
                 .execute()
             )
 
-            return "Budget set"
+            return res.data
         except SupabaseException:
             raise
         except ValidationError:
@@ -402,7 +408,7 @@ class SupabaseDatabase:
     # update existing budget
     def updateBudget(
         self, b_id: int | None, amount: int, c_id: int, user_id: uuid.UUID
-    ):
+    ) -> BudgetsModel | None:
         try:
             res = (
                 self.client.from_("budgets")
@@ -414,10 +420,11 @@ class SupabaseDatabase:
                 )
                 .eq("id", b_id)
                 .eq("user_id", user_id)
+                .select("*")
                 .execute()
             )
 
-            return "Budget updated."
+            return res.data
 
         except SupabaseException:
             raise
@@ -428,7 +435,7 @@ class SupabaseDatabase:
         except Exception:
             raise
 
-    def deleteBudget(self, user_id: uuid.UUID, b_id: int):
+    def deleteBudget(self, user_id: uuid.UUID, b_id: int) -> str:
         try:
             res = (
                 self.client.from_("budgets")
@@ -438,7 +445,7 @@ class SupabaseDatabase:
                 .execute()
             )
 
-            return "Budget deleted"
+            return "Budget deleted" if res.count else "Budget NOT deleted"
         except SupabaseException:
             raise
         except ValidationError:
@@ -451,15 +458,17 @@ class SupabaseDatabase:
     # _____________________________________________GOALS___________________________________________________
 
     # create goal
-    def createGoal(self, g: GoalsModel):
+    def createGoal(self, g: GoalsModel) -> GoalsModel | None:
         try:
             res = (
                 self.client.from_("goals")
                 .insert(GoalsModel.model_dump(g, exclude={"id"}))
+                .select("*")
+                .single()
                 .execute()
             )
 
-            return "Goal has been set and saved"
+            return res.data
         except SupabaseException:
             raise
         except ValidationError:
@@ -470,13 +479,13 @@ class SupabaseDatabase:
             raise
 
     # get all goals
-    def getAllGoals(self, user_id: uuid.UUID):
+    def getAllGoals(self, user_id: uuid.UUID) -> list[GoalsModel] | None:
         try:
             res = (
                 self.client.from_("goals").select("*").eq("user_id", user_id).execute()
             )
             if not res.data:
-                return "No goals found"
+                return None
             return [GoalsModel.model_validate(g) for g in res.data]
         except SupabaseException:
             raise
@@ -490,7 +499,7 @@ class SupabaseDatabase:
     # contribute money to a goal
     def contributeToGoal(
         self, g_id: int, amount: int, user_id: uuid.UUID, update_date: date
-    ):
+    ) -> GoalsModel | None:
         try:
             res = (
                 self.client.from_("goal_contributions")
@@ -502,10 +511,14 @@ class SupabaseDatabase:
                         "updated_at": update_date,
                     }
                 )
+                .select("")
+                .single()
                 .execute()
             )
+            if not res.data:
+                return None
 
-            return "Contribution Saved"
+            return GoalsModel.model_validate(res.data)
         except SupabaseException:
             raise
         except ValidationError:
@@ -516,16 +529,17 @@ class SupabaseDatabase:
             raise
 
     # delete goal
-    def deleteGoal(self, g_id: int, user_id: uuid.UUID):
+    def deleteGoal(self, g_id: int, user_id: uuid.UUID) -> str:
         try:
-            (
+            res = (
                 self.client.from_("goals")
                 .delete()
                 .eq("id", g_id)
                 .eq("user_id", user_id)
                 .execute()
             )
-
+            if not res.count:
+                return "Goal NOT deleted"
             return "Goal deleted"
         except SupabaseException:
             raise
@@ -538,15 +552,19 @@ class SupabaseDatabase:
 
     # ______________________________________________MPESA_______________________________________________
     # save an mpesa draft
-    def createDraft(self, d: MpesaDraftModel):
+    def createDraft(self, d: MpesaDraftModel) -> MpesaDraftModel | None:
         try:
             res = (
                 self.client.from_("mpesa_drafts")
                 .insert(MpesaDraftModel.model_dump(d, exclude={"id"}))
+                .select("*")
+                .single()
                 .execute()
             )
+            if not res.data:
+                return None
 
-            return "Draft saved"
+            return MpesaDraftModel.model_validate(res.data)
         except SupabaseException:
             raise
         except ValidationError:
@@ -557,7 +575,7 @@ class SupabaseDatabase:
             raise
 
     # retrieve drafts not confirmed
-    def getAllDrafts(self, user_id: uuid.UUID):
+    def getAllDrafts(self, user_id: uuid.UUID) -> list[MpesaDraftModel] | None:
         try:
             res = (
                 self.client.from_("mpesa_drafts")
@@ -566,7 +584,7 @@ class SupabaseDatabase:
                 .execute()
             )
             if not res.data:
-                return "No drafts found."
+                return None
 
             return [MpesaDraftModel.model_validate(m) for m in res.data]
         except SupabaseException:
@@ -579,19 +597,23 @@ class SupabaseDatabase:
             raise
 
     # confirm a pending draft
-    def confirmPendingDraft(self, d_id: int, user_id: uuid.UUID):
+    def confirmPendingDraft(
+        self, d_id: int, user_id: uuid.UUID
+    ) -> MpesaDraftModel | None:
         try:
             res = (
                 self.client.from_("mpesa_drafts")
                 .update({"status": "confirmed"})
                 .eq("id", d_id)
                 .eq("user_id", user_id)
+                .select("*")
+                .single()
                 .execute()
             )
 
-            if not res.count:
-                return "Draft NOT confirmed."
-            return "Draft confirmed"
+            if not res.data:
+                return None
+            return MpesaDraftModel.model_validate(res.data)
         except SupabaseException:
             raise
         except ValidationError:
@@ -602,7 +624,7 @@ class SupabaseDatabase:
             raise
 
     # delete draft
-    def deleteDraft(self, d_id: int, user_id: uuid.UUID):
+    def deleteDraft(self, d_id: int, user_id: uuid.UUID) -> str:
         try:
             res = (
                 self.client.from_("mpesa_drafts")
@@ -625,11 +647,18 @@ class SupabaseDatabase:
     # _______________________________________RECURRING RULES________________________________________________
 
     # create a recurring rule
-    def createRecurringRule(self, r: RecurringRulesModel):
+    def createRecurringRule(self, r: RecurringRulesModel) -> RecurringRulesModel | None:
         try:
-            res = self.client.from_("recurring_rules").insert(r.model_dump()).execute()
-
-            return "Rule saved"
+            res = (
+                self.client.from_("recurring_rules")
+                .insert(r.model_dump())
+                .select("*")
+                .single()
+                .execute()
+            )
+            if not res.data:
+                return None
+            return RecurringRulesModel.model_validate(res.data)
         except SupabaseException:
             raise
         except ValidationError:
@@ -640,7 +669,7 @@ class SupabaseDatabase:
             raise
 
     # get all recurring rules
-    def getAllRecurringRules(self, user_id: uuid.UUID):
+    def getAllRecurringRules(self, user_id: uuid.UUID) -> list[RecurringRulesModel]:
         try:
             res = (
                 self.client.from_("recurring_rules")
@@ -661,13 +690,13 @@ class SupabaseDatabase:
             raise
 
     # delete a rule
-    def deleteRecurringRule(self, user_id: uuid.UUID, r_id: int):
+    def deleteRecurringRule(self, user_id: uuid.UUID, r_id: int) -> str:
         try:
             res = (
                 self.client.from_("recurring_rule")
                 .delete()
                 .eq("user_id", user_id)
-                .eq("id", id)
+                .eq("id", r_id)
                 .execute()
             )
 
@@ -684,9 +713,9 @@ class SupabaseDatabase:
     # ___________________________________RECEIPTS________________________________________
 
     # upload receipt image to storage
-    async def uploadReceipt(self, img: UploadFile, t_id: int, user_id: uuid.UUID):
+    def uploadReceipt(self, img: UploadFile, t_id: int, user_id: uuid.UUID) -> str:
         try:
-            file_bytes = await img.read()
+            file_bytes = img.read()
             path = (
                 self.client.storage.from_("transaction_receipts")
                 .upload(

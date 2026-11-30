@@ -24,7 +24,8 @@ def post_transaction(v: verified, db: db, transaction: TransactionModel):
             raise ValueError
 
         transaction.user_id = v.user_id
-        return db.addTransaction(t=transaction)
+        res = db.addTransaction(t=transaction)
+        return res
     except Exception as e:
         err = get_error_type(e=e)
         raise HTTPException(detail=err["message"], status_code=int(err["status"]))
@@ -37,7 +38,8 @@ def get_all_transactions(
     db: db,
 ):
     try:
-        return db.getAllTransactions(user_id=v.user_id)
+        res = db.getAllTransactions(user_id=v.user_id)
+        return res
     except Exception as e:
         err = get_error_type(e=e)
         raise HTTPException(detail=err["message"], status_code=int(err["status"]))
@@ -47,7 +49,8 @@ def get_all_transactions(
 @transaction_router.get("/one/{id}")
 def get_specific_transaction(v: verified, db: db, id: int):
     try:
-        return db.getsingleTransaction(t_id=id, user_id=v.user_id)
+        res = db.getsingleTransaction(t_id=id, user_id=v.user_id)
+        return res
     except Exception as e:
         err = get_error_type(e=e)
         raise HTTPException(detail=err["message"], status_code=int(err["status"]))
@@ -66,7 +69,7 @@ def edit_one_transaction(
     note: str | None = None,
 ):
     try:
-        return db.editTransaction(
+        res = db.editTransaction(
             t_id=id,
             user_id=v.user_id,
             amt=amount,
@@ -75,6 +78,7 @@ def edit_one_transaction(
             note=note,
             t_type=type,
         )
+        return res
     except Exception as e:
         err = get_error_type(e=e)
         raise HTTPException(detail=err["message"], status_code=int(err["status"]))
@@ -84,7 +88,8 @@ def edit_one_transaction(
 @transaction_router.delete("/delete/{id}")
 def delete_transaction(v: verified, db: db, id: int):
     try:
-        return db.deleteTransaction(t_id=id, user_id=v.user_id)
+        res = db.deleteTransaction(t_id=id, user_id=v.user_id)
+        return res
     except Exception as e:
         err = get_error_type(e=e)
         raise HTTPException(detail=err["message"], status_code=int(err["status"]))

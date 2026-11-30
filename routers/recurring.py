@@ -17,7 +17,8 @@ def health_check():
 def create_new_rule(v: verified, db: db, rule: RecurringRulesModel):
     try:
         rule.user_id = v.user_id
-        return db.createRecurringRule(r=rule)
+        res = db.createRecurringRule(r=rule)
+        return res
     except Exception as e:
         err = get_error_type(e=e)
         raise HTTPException(detail=err["message"], status_code=int(err["status"]))
@@ -26,7 +27,8 @@ def create_new_rule(v: verified, db: db, rule: RecurringRulesModel):
 @recurring_router.get("/all")
 def get_all_rules(v: verified, db: db):
     try:
-        return db.getAllRecurringRules(user_id=v.user_id)
+        res = db.getAllRecurringRules(user_id=v.user_id)
+        return res
     except Exception as e:
         err = get_error_type(e=e)
         raise HTTPException(detail=err["message"], status_code=int(err["status"]))
@@ -35,8 +37,8 @@ def get_all_rules(v: verified, db: db):
 @recurring_router.delete("/delete/{id}")
 def delete_rule(v: verified, db: db, id: int):
     try:
-        return db.deleteRecurringRule(user_id=v.user_id, r_id=id)
-
+        res = db.deleteRecurringRule(user_id=v.user_id, r_id=id)
+        return res
     except Exception as e:
         err = get_error_type(e=e)
         raise HTTPException(detail=err["message"], status_code=int(err["status"]))

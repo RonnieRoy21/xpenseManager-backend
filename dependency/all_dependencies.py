@@ -16,9 +16,9 @@ def verify_client(creds: auth_creds, db: db):
         # if not oken passed raise error
         if not token:
             raise HTTPException(
-                detail="Unauthenticated.", status_code=status.HTTP_401_UNAUTHORIZED
+                detail="Invalid request headers.",
+                status_code=status.HTTP_401_UNAUTHORIZED,
             )
-
         # if token passed ,authenticated it
         profile = db.getUser(access_token=token)
         if not profile:
@@ -26,7 +26,7 @@ def verify_client(creds: auth_creds, db: db):
                 detail="No such user", status_code=status.HTTP_401_UNAUTHORIZED
             )
         return profile
-    except Exception as e:
+    except Exception:
         raise HTTPException(
             detail="Access Permission Denied", status_code=status.HTTP_403_FORBIDDEN
         )
