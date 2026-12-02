@@ -23,7 +23,7 @@ app.add_middleware(
     CORSMiddleware,
     allow_headers=["*"],
     allow_origins=[
-        "https://xpense-manager-one.vercel.app",
+        "https://myauditor.vercel.app",
         "http://localhost:5174",
         "http://localhost:5173",
     ],
