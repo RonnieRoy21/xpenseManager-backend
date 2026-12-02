@@ -40,9 +40,9 @@ def fetch_all_drafts(
         raise HTTPException(detail=err["message"], status_code=int(err["status"]))
 
 
-# confirm a draft to become a transaction
+# confirm a draft and add it as a transaction
 @mpesa_router.post("/confirm/{id}")
-def confirm_draft(v: verified, db: db, id: int, category_id: int, note: str | None):
+def confirm_draft(v: verified, db: db, id: int):
     try:
         res = db.confirmPendingDraft(d_id=id, user_id=v.user_id)
         return res

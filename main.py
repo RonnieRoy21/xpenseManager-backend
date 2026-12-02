@@ -24,6 +24,7 @@ app.add_middleware(
     allow_headers=["*"],
     allow_origins=[
         "https://xpense-manager-one.vercel.app",
+        "http://localhost:5174",
         "http://localhost:5173",
     ],
     allow_methods=["*"],

@@ -22,7 +22,6 @@ def get_all_categories(
         res = db.getAllCategories(
             user_id=v.user_id,
         )
-        print(res)
         return res
     except Exception as e:
         err = get_error_type(e=e)

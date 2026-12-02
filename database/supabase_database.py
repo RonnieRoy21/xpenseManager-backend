@@ -1,4 +1,4 @@
-from datetime import date
+from datetime import date, timedelta
 import uuid
 
 from pydantic import ValidationError
@@ -16,7 +16,6 @@ from models.mpesa_drafts import MpesaDraftModel
 from models.profiles import ProfilesModel
 from models.recurring_rules import RecurringRulesModel
 from models.transactions import TransactionModel
-
 
 class SupabaseDatabase:
 
@@ -254,16 +253,21 @@ class SupabaseDatabase:
                 .eq("user_id", user_id)
                 .execute()
             )
-
-            return "Transaction deleted"
-        except SupabaseException:
-            raise
-        except ValidationError:
-            raise
-        except ValueError:
-            raise
         except Exception:
             raise
+
+        try:
+            (
+                self.client.from_("mpesa_drafts")
+                .delete()
+                .eq("transaction_id", t_id)
+                .eq("user_id", user_id)
+                .execute()
+            )
+        except Exception:
+            raise
+
+        return "Transaction and linked M-Pesa draft(s) deleted"
 
     # ____________________________________________CATEGORIES_________________________________________
 
@@ -479,14 +483,64 @@ class SupabaseDatabase:
             raise
 
     # get all goals
-    def getAllGoals(self, user_id: uuid.UUID) -> list[GoalsModel] | None:
+    def getAllGoals(self, user_id: uuid.UUID) -> list[dict[str, object]] | None:
         try:
             res = (
                 self.client.from_("goals").select("*").eq("user_id", user_id).execute()
             )
             if not res.data:
                 return None
-            return [GoalsModel.model_validate(g) for g in res.data]
+
+            goals = [GoalsModel.model_validate(item) for item in res.data]
+            if any(goal.id is None for goal in goals):
+                raise ValueError("The database returned a goal without an ID.")
+
+            contributions = (
+                self.client.from_("goal_contributions")
+                .select("goal_id,amount,date")
+                .eq("user_id", user_id)
+                .execute()
+            )
+            saved_by_goal: dict[int, int] = {}
+            recent_saved_by_goal: dict[int, int] = {}
+            today = date.today()
+            default_recent_cutoff = today - timedelta(days=29)
+            recent_cutoff_by_goal: dict[int, date] = {}
+            recent_period_days_by_goal: dict[int, int] = {}
+            for goal in goals:
+                goal_id = int(goal.id)
+                created_date = goal.created_at.date()
+                recent_cutoff_by_goal[goal_id] = max(default_recent_cutoff, created_date)
+                recent_period_days_by_goal[goal_id] = min(
+                    30, max(1, (today - created_date).days + 1)
+                )
+            for contribution in contributions.data or []:
+                goal_id = int(contribution["goal_id"])
+                amount = int(contribution["amount"])
+                saved_by_goal[goal_id] = saved_by_goal.get(goal_id, 0) + amount
+                contribution_date = date.fromisoformat(str(contribution["date"])[:10])
+                recent_cutoff = recent_cutoff_by_goal.get(goal_id)
+                if recent_cutoff and recent_cutoff <= contribution_date <= today:
+                    recent_saved_by_goal[goal_id] = (
+                        recent_saved_by_goal.get(goal_id, 0) + amount
+                    )
+
+            result: list[dict[str, object]] = []
+            for goal in goals:
+                goal_id = int(goal.id)
+                result.append(
+                    {
+                        **goal.model_dump(),
+                        "current_amount": saved_by_goal.get(goal_id, 0),
+                        "recent_contribution_amount": recent_saved_by_goal.get(
+                            goal_id, 0
+                        ),
+                        "recent_contribution_period_days": recent_period_days_by_goal[
+                            goal_id
+                        ],
+                    }
+                )
+            return result
         except SupabaseException:
             raise
         except ValidationError:
@@ -499,7 +553,7 @@ class SupabaseDatabase:
     # contribute money to a goal
     def contributeToGoal(
         self, g_id: int, amount: int, user_id: uuid.UUID, update_date: date
-    ) -> GoalsModel | None:
+    ) -> dict[str, object] | None:
         try:
             res = (
                 self.client.from_("goal_contributions")
@@ -508,17 +562,17 @@ class SupabaseDatabase:
                         "goal_id": g_id,
                         "amount": amount,
                         "user_id": user_id,
-                        "updated_at": update_date,
+                        "date": update_date,
                     }
                 )
-                .select("")
+                .select("*")
                 .single()
                 .execute()
             )
             if not res.data:
                 return None
 
-            return GoalsModel.model_validate(res.data)
+            return res.data
         except SupabaseException:
             raise
         except ValidationError:
@@ -552,11 +606,16 @@ class SupabaseDatabase:
 
     # ______________________________________________MPESA_______________________________________________
     # save an mpesa draft
-    def createDraft(self, d: MpesaDraftModel) -> MpesaDraftModel | None:
+    def createDraft(self, d: MpesaDraftModel) -> dict[str, object] | None:
         try:
             res = (
                 self.client.from_("mpesa_drafts")
-                .insert(MpesaDraftModel.model_dump(d, exclude={"id"}))
+                .insert(
+                    MpesaDraftModel.model_dump(
+                        d,
+                        exclude={"id"},
+                    )
+                )
                 .select("*")
                 .single()
                 .execute()
@@ -564,7 +623,7 @@ class SupabaseDatabase:
             if not res.data:
                 return None
 
-            return MpesaDraftModel.model_validate(res.data)
+            return res.data
         except SupabaseException:
             raise
         except ValidationError:
@@ -575,7 +634,7 @@ class SupabaseDatabase:
             raise
 
     # retrieve drafts not confirmed
-    def getAllDrafts(self, user_id: uuid.UUID) -> list[MpesaDraftModel] | None:
+    def getAllDrafts(self, user_id: uuid.UUID) -> list[dict[str, object]] | None:
         try:
             res = (
                 self.client.from_("mpesa_drafts")
@@ -586,7 +645,7 @@ class SupabaseDatabase:
             if not res.data:
                 return None
 
-            return [MpesaDraftModel.model_validate(m) for m in res.data]
+            return res.data
         except SupabaseException:
             raise
         except ValidationError:
@@ -599,11 +658,83 @@ class SupabaseDatabase:
     # confirm a pending draft
     def confirmPendingDraft(
         self, d_id: int, user_id: uuid.UUID
-    ) -> MpesaDraftModel | None:
+    ) -> dict[str, object] | None:
         try:
-            res = (
+            draft_result = (
                 self.client.from_("mpesa_drafts")
-                .update({"status": "confirmed"})
+                .select("*")
+                .eq("user_id", user_id)
+                .eq("id", d_id)
+                .limit(1)
+                .execute()
+            )
+            if not draft_result.data:
+                return None
+            draft = draft_result.data[0]
+
+            if draft.get("status") not in {"pending", "confirmed"}:
+                raise ValueError("Only pending M-Pesa drafts can be confirmed.")
+
+            mpesa_code = draft.get("mpesa_code")
+            direction = draft.get("direction")
+            occurred_at = draft.get("occurred_at")
+            if (
+                not isinstance(mpesa_code, str)
+                or not mpesa_code.strip()
+                or direction not in {"sent", "received"}
+                or not isinstance(occurred_at, str)
+            ):
+                raise ValueError("The M-Pesa draft is missing transaction details.")
+
+            existing_transaction = (
+                self.client.from_("transactions")
+                .select("*")
+                .eq("user_id", user_id)
+                .eq("transaction_source", "mpesa")
+                .eq("transaction_mpesa_code", mpesa_code)
+                .limit(1)
+                .execute()
+            )
+            transaction_data = (
+                existing_transaction.data[0] if existing_transaction.data else None
+            )
+            if transaction_data is None:
+                transaction = TransactionModel(
+                    id=None,
+                    user_id=user_id,
+                    transaction_date=date.fromisoformat(occurred_at[:10]),
+                    transaction_amount=int(draft["amount"]),
+                    category_id=int(draft["suggested_category_id"]),
+                    transaction_type="expense" if direction == "sent" else "income",
+                    transaction_note=str(draft.get("counterparty") or ""),
+                    transaction_receipt_url="",
+                    transaction_source="mpesa",
+                    transaction_mpesa_code=mpesa_code,
+                )
+                created_transaction = (
+                    self.client.from_("transactions")
+                    .insert(
+                        TransactionModel.model_dump(
+                            transaction,
+                            exclude_none=True,
+                            exclude={"id", "deleted_at"},
+                        )
+                    )
+                    .select("*")
+                    .single()
+                    .execute()
+                )
+                if not created_transaction.data:
+                    raise ValueError("The M-Pesa transaction could not be created.")
+                transaction_data = created_transaction.data
+
+            if transaction_data.get("id") is None:
+                raise ValueError("The M-Pesa transaction ID was not returned.")
+            transaction_id = int(transaction_data["id"])
+
+            updated_draft = (
+                self.client.from_("mpesa_drafts")
+                .update({"status": "confirmed", "transaction_id": transaction_id})
                 .eq("id", d_id)
                 .eq("user_id", user_id)
                 .select("*")
@@ -611,15 +742,12 @@ class SupabaseDatabase:
                 .execute()
             )
 
-            if not res.data:
-                return None
-            return MpesaDraftModel.model_validate(res.data)
-        except SupabaseException:
-            raise
-        except ValidationError:
-            raise
-        except ValueError:
-            raise
+            if not updated_draft.data:
+                raise ValueError(
+                    "The transaction was created but the draft could not be confirmed."
+                )
+
+            return updated_draft.data
         except Exception:
             raise
 
@@ -651,7 +779,9 @@ class SupabaseDatabase:
         try:
             res = (
                 self.client.from_("recurring_rules")
-                .insert(r.model_dump())
+                .insert(
+                    r.model_dump(exclude={"id", "created_at", "updated_at"})
+                )
                 .select("*")
                 .single()
                 .execute()
@@ -679,6 +809,8 @@ class SupabaseDatabase:
                 .data
             )
 
+            if not res:
+                return []
             return [RecurringRulesModel.model_validate(r) for r in res]
         except SupabaseException:
             raise
