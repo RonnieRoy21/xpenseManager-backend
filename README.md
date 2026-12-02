@@ -15,3 +15,11 @@ CORS_ORIGINS=https://your-frontend.example,http://localhost:5173,http://127.0.0.
 
 The allowlist supports the API's bearer `Authorization` header and JSON
 requests; it does not enable cookie credentials or wildcard origins.
+
+## Alerts
+
+The authenticated alerts routes use the existing `alert_settings` and
+`devices` tables. They load/save preferences and register/remove Android or
+iOS provider-issued device tokens without changing the database schema.
+`alert_log` is not used by these settings/device routes. Push delivery still
+requires a configured provider and delivery worker.

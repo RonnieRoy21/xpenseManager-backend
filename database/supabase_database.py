@@ -1,4 +1,4 @@
-from datetime import date, timedelta
+from datetime import date, datetime, timedelta, timezone
 import uuid
 
 from pydantic import ValidationError
@@ -11,6 +11,8 @@ from fastapi import UploadFile
 
 from models.budgets import BudgetsModel
 from models.categories import CategoriesModel
+from models.alert_settings import AlertSettingsModel, AlertSettingsUpdateModel
+from models.devices import DeviceRegistrationRequest, DevicesModel
 from models.goals import GoalsModel
 from models.mpesa_drafts import MpesaDraftModel
 from models.profiles import ProfilesModel
@@ -99,6 +101,102 @@ class SupabaseDatabase:
             ValueError,
         ):
             raise
+
+    # ___________________________________________ALERTS__________________________________________
+
+    def getAlertSettings(self, user_id: uuid.UUID) -> AlertSettingsModel:
+        response = (
+            self.client.from_("alert_settings")
+            .select("*")
+            .eq("user_id", user_id)
+            .limit(1)
+            .execute()
+        )
+        if not response.data:
+            return AlertSettingsModel(
+                user_id=user_id,
+                bill_reminders_enabled=True,
+                budget_thresholds=[80, 100],
+            )
+        return AlertSettingsModel.model_validate(response.data[0])
+
+    def saveAlertSettings(
+        self, user_id: uuid.UUID, settings: AlertSettingsUpdateModel
+    ) -> AlertSettingsModel:
+        payload = {
+            "user_id": str(user_id),
+            "bill_reminders_enabled": settings.bill_reminders_enabled,
+            "budget_thresholds": settings.budget_thresholds,
+            "updated_at": datetime.now(timezone.utc).isoformat(),
+        }
+        response = (
+            self.client.from_("alert_settings")
+            .upsert(payload, on_conflict="user_id")
+            .select("*")
+            .single()
+            .execute()
+        )
+        if not response.data:
+            raise ValueError("The notification settings could not be saved.")
+        return AlertSettingsModel.model_validate(response.data)
+
+    def getAllDevices(self, user_id: uuid.UUID) -> list[DevicesModel]:
+        response = (
+            self.client.from_("devices")
+            .select("*")
+            .eq("user_id", user_id)
+            .execute()
+        )
+        return [DevicesModel.model_validate(device) for device in response.data or []]
+
+    def registerDevice(
+        self, user_id: uuid.UUID, device: DeviceRegistrationRequest
+    ) -> DevicesModel:
+        existing = (
+            self.client.from_("devices")
+            .select("*")
+            .eq("push_token", device.push_token)
+            .limit(1)
+            .execute()
+            .data
+        )
+        if existing and str(existing[0]["user_id"]) != str(user_id):
+            raise ValueError("This push token is registered to another account.")
+
+        payload = {
+            "user_id": str(user_id),
+            "push_token": device.push_token,
+            "platform": device.platform,
+            "last_seen_at": datetime.now(timezone.utc).isoformat(),
+        }
+        query = self.client.from_("devices")
+        if existing:
+            response = (
+                query.update({"platform": device.platform, "last_seen_at": payload["last_seen_at"]})
+                .eq("user_id", user_id)
+                .eq("push_token", device.push_token)
+                .select("*")
+                .single()
+                .execute()
+            )
+        else:
+            response = query.insert(payload).select("*").single().execute()
+        if not response.data:
+            raise ValueError("The device could not be registered.")
+        return DevicesModel.model_validate(response.data)
+
+    def unregisterDevice(self, user_id: uuid.UUID, push_token: str) -> str:
+        response = (
+            self.client.from_("devices")
+            .delete()
+            .eq("user_id", user_id)
+            .eq("push_token", push_token)
+            .select("id")
+            .execute()
+        )
+        if not response.data:
+            return "No matching device was registered."
+        return "Device unregistered."
 
     # ___________________________________________TRANSACTIONS_________________________________
 
